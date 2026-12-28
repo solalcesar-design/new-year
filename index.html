@@ -202,6 +202,9 @@
     <!-- Canvas d'arrière-plan : Étoiles, bokeh lumineux, feux d'artifice et confettis -->
     <canvas id="scene-canvas" class="fixed inset-0 w-full h-full pointer-events-none z-0"></canvas>
 
+    <!-- Show de minuit -->
+    <canvas id="show-canvas" class="hidden fixed inset-0 w-full h-full pointer-events-none z-20"></canvas>
+
     <!-- Halo lumineux central subtil -->
     <div class="ambient-halo fixed w-[75vw] h-[55vh] rounded-full blur-3xl opacity-45 pointer-events-none z-0"></div>
 
@@ -278,22 +281,6 @@
                     MODE SIMULATION
                 </span>
             </div>
-        </div>
-
-        <!-- Vue 2 : Célébration de Minuit (Masquée par défaut) -->
-        <div id="celebration-view" class="hidden w-full flex-col items-center justify-center text-center px-4">
-            <p class="uppercase tracking-[0.45em] text-sm sm:text-xl md:text-2xl lg:text-3xl text-[var(--accent-primary)] font-semibold mb-4 sm:mb-6 animate-pulse">
-                ✨ Que cette nouvelle année illumine vos rêves ✨
-            </p>
-            <h1 class="gold-shimmer text-5xl sm:text-7xl md:text-8xl lg:text-[7.5rem] xl:text-[9.5rem] font-black tracking-wider leading-tight mb-4">
-                BONNE ANNÉE
-            </h1>
-            <div class="gold-shimmer text-7xl sm:text-9xl md:text-[10rem] lg:text-[12rem] xl:text-[14rem] font-black tracking-[0.15em] leading-none">
-                2027 !
-            </div>
-            <p class="mt-6 sm:mt-10 text-base sm:text-xl md:text-2xl lg:text-3xl font-light text-white/90 tracking-widest max-w-4xl">
-                Santé, bonheur, réussite et moments inoubliables
-            </p>
         </div>
 
     </main>
@@ -679,16 +666,6 @@
                 ctx.restore();
             }
 
-            // 3. Lancement automatique de feux d'artifice pendant la célébration
-            if (isCelebrating) {
-                if (Math.random() < 0.065 && rockets.length < 9) {
-                    rockets.push(new Rocket());
-                }
-                if (confetti.length < 180 && Math.random() < 0.35) {
-                    spawnConfettiBurst(8);
-                }
-            }
-
             // Mise à jour des fusées
             for (let i = rockets.length - 1; i >= 0; i--) {
                 rockets[i].update();
@@ -770,7 +747,6 @@
         const elLabelSeconds = document.getElementById('label-seconds');
         const elClock = document.getElementById('current-clock');
         const elCountdownView = document.getElementById('countdown-view');
-        const elCelebrationView = document.getElementById('celebration-view');
         const elTimerGrid = document.getElementById('timer-grid');
         const elSimBadge = document.getElementById('simulation-badge');
         const elTextSimulate = document.getElementById('text-simulate');
@@ -793,15 +769,8 @@
             isCelebrating = true;
 
             elCountdownView.classList.add('hidden');
-            elCelebrationView.classList.remove('hidden');
-            elCelebrationView.classList.add('flex', 'celebration-enter');
-
-            // Fanfare sonore + salve initiale de feux d'artifice et confettis
             soundEngine.playMidnightFanfare();
-            spawnConfettiBurst(160);
-            for (let i = 0; i < 5; i++) {
-                setTimeout(() => rockets.push(new Rocket()), i * 280);
-            }
+            show.start();
         }
 
         function resetToRealCountdown() {
@@ -814,8 +783,7 @@
             elTextSimulate.textContent = 'Test 10s';
             elTimerGrid.classList.remove('final-countdown-pulse');
 
-            elCelebrationView.classList.add('hidden');
-            elCelebrationView.classList.remove('flex', 'celebration-enter');
+            show.stop();
             elCountdownView.classList.remove('hidden');
 
             // Nettoyage progressif des particules festives
@@ -874,6 +842,211 @@
 
             lastDisplayedSecond = totalSeconds;
         }
+
+        // ==========================================
+        // 5. SHOW DE MINUIT (EN BOUCLE)
+        // ==========================================
+        const show = (() => {
+            const cv = document.getElementById('show-canvas'), g = cv.getContext('2d');
+            const fx = document.createElement('canvas'), f = fx.getContext('2d');
+            const WISHES = ['Bonne année', 'Meilleurs vœux', 'Bonne année 2027', 'Bonne santé', 'Plein de bonheur',
+                'Happy New Year', 'Que du bonheur', 'Feliz Año Nuevo', 'Belle année à tous', 'Frohes neues Jahr',
+                'Joie et réussite', 'Buon anno', 'Bon an' ];
+            const END_WISHES = WISHES.filter(w => !/santé|bonheur/i.test(w));
+            const LOOP = 36, TAU = Math.PI * 2;
+            const rnd = (a, b) => a + Math.random() * (b - a);
+            const clamp = v => Math.max(0, Math.min(1, v));
+            const ease = v => 1 - Math.pow(1 - clamp(v), 3);
+            let W, H, raf = null, t0, last, cycle, wall, city, year, dots, sparks, nextBoom, exploded;
+
+            const layer = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
+            const pal = () => themePalettes[currentTheme];
+            const pick = a => a[Math.floor(Math.random() * a.length)];
+
+            function build() {
+                W = cv.width = fx.width = window.innerWidth;
+                H = cv.height = fx.height = window.innerHeight;
+                const n = Math.min(150, Math.floor(W * H / 9000));
+                wall = Array.from({ length: n }, (_, i) => ({
+                    text: WISHES[i % WISHES.length], x: rnd(0, W), y: rnd(0, H),
+                    s: rnd(.018, .04) * H, a: rnd(0, TAU), r: Math.sqrt(Math.random())
+                }));
+
+                // Ville scintillante
+                city = layer();
+                const c = city.getContext('2d');
+                for (let x = 0; x < W; ) {
+                    const bw = rnd(.018, .05) * W;
+                    const bh = rnd(.06, .2) * H * (1.3 - Math.abs(x / W - .5));
+                    c.fillStyle = '#080a14';
+                    c.fillRect(x, H - bh, bw, bh);
+                    for (let wx = x + 3; wx < x + bw - 4; wx += 7)
+                        for (let wy = H - bh + 4; wy < H - 4; wy += 9)
+                            if (Math.random() < .45) {
+                                c.fillStyle = pick(pal()); c.globalAlpha = rnd(.25, .9);
+                                c.fillRect(wx, wy, 2.5, 3);
+                                c.globalAlpha = 1;
+                            }
+                    x += bw + 2;
+                }
+
+                // « 2027 » géant écrit avec des petits vœux
+                const size = Math.min(W * .34, H * .55);
+                const mask = layer(), m = mask.getContext('2d');
+                m.font = `900 ${size}px Outfit, sans-serif`;
+                m.textAlign = 'center'; m.textBaseline = 'middle';
+                m.fillStyle = '#fff';
+                m.fillText('2027', W / 2, H * .55);
+
+                year = layer();
+                const y = year.getContext('2d');
+                const fs = Math.max(8, H * .014);
+                y.font = `800 ${fs}px Outfit, sans-serif`;
+                for (let row = 0, py = 0; py < H; py += fs, row++) {
+                    let px = -(row % 7) * fs * 2, i = row;
+                    while (px < W) {
+                        const word = END_WISHES[i++ % END_WISHES.length] + ' ';
+                        y.fillStyle = pick(pal().slice(0, 4));
+                        y.fillText(word, px, py);
+                        px += y.measureText(word).width;
+                    }
+                }
+                y.globalCompositeOperation = 'destination-in';
+                y.drawImage(mask, 0, 0);
+
+                const data = m.getImageData(0, 0, W, H).data;
+                const step = Math.max(6, Math.round(size / 45));
+                dots = [];
+                for (let py = 0; py < H; py += step)
+                    for (let px = 0; px < W; px += step)
+                        if (data[(py * W + px) * 4 + 3] > 128)
+                            dots.push({ x: px, y: py, sx: rnd(0, W), sy: rnd(-.2, .7) * H,
+                                        vx: rnd(-.04, .04) * W, v: rnd(.3, 1), c: pick(pal()) });
+            }
+
+            function restart(now) {
+                t0 = now; sparks = []; nextBoom = 0; exploded = false;
+                f.clearRect(0, 0, W, H);
+            }
+
+            function burst(x, y) {
+                const color = pick(pal()), power = H * rnd(.28, .42);
+                for (let i = 0; i < 110; i++) {
+                    const a = TAU * i / 110, r = power * rnd(.35, 1);
+                    sparks.push({ x, y, vx: Math.cos(a) * r, vy: Math.sin(a) * r, life: 1, c: color, fall: .09 });
+                }
+                soundEngine.playFireworkExplosion(.8);
+            }
+
+            function text(str, x, y, size, alpha, color, serif) {
+                g.globalAlpha = clamp(alpha);
+                g.fillStyle = color;
+                g.font = serif ? `900 ${size}px Cinzel, serif` : `600 ${size}px Outfit, sans-serif`;
+                g.textAlign = 'center'; g.textBaseline = 'middle';
+                g.fillText(str, x, y);
+                g.globalAlpha = 1;
+            }
+
+            function frame(now) {
+                const dt = Math.min(.05, (now - last) / 1000); last = now;
+                let t = (now - t0) / 1000;
+                if (t > LOOP) { restart(now); t = 0; }
+                const P = pal();
+                g.clearRect(0, 0, W, H);
+
+                // Scène 1 : les vœux s'écrivent un par un
+                if (t < 7) {
+                    const i = Math.floor(t / 1.4), local = t - i * 1.4;
+                    for (let k = Math.max(0, i - 2); k <= i; k++) {
+                        const full = WISHES[k], len = k === i ? Math.ceil(clamp(local / .8) * full.length) : full.length;
+                        text(full.slice(0, len) + (k === i ? '|' : ''), W / 2, H * .5 - (i - k) * H * .14,
+                             Math.min(H * .1, W * .07), (1 - (i - k) * .35) * clamp((7 - t) * 2), k === i ? '#fff' : P[1]);
+                    }
+                }
+
+                // Ville qui monte
+                if (t > 10) {
+                    g.globalAlpha = clamp((t - 10) / 2) * clamp((LOOP - t) / 2);
+                    g.drawImage(city, 0, (1 - ease((t - 10) / 3)) * H * .25);
+                    g.globalAlpha = 1;
+                }
+
+                // Scènes 2 et 3 : mur de vœux, puis boule de vœux
+                if (t > 6.5 && t < 15) {
+                    const m = ease((t - 10.5) / 2.5), R = Math.min(W, H) * .2;
+                    const shown = Math.floor(wall.length * clamp((t - 6.5) / 2.5));
+                    for (let k = 0; k < shown; k++) {
+                        const w = wall[k], a = w.a + t * .25 * m;
+                        text(w.text, w.x + (W / 2 + Math.cos(a) * w.r * R - w.x) * m,
+                             w.y + (H * .36 + Math.sin(a) * w.r * R - w.y) * m,
+                             w.s * (1 - .6 * m), .9, P[k % 3]);
+                    }
+                }
+
+                // Scène 4 : la boule explose, feux d'artifice et cœur
+                if (t >= 15 && !exploded) {
+                    exploded = true;
+                    for (let k = 0; k < 3; k++) burst(W / 2, H * .36);
+                }
+                if (t > 16 && t < 34 && t > nextBoom) {
+                    burst(rnd(.12, .88) * W, rnd(.12, t > 24 ? .3 : .5) * H);
+                    nextBoom = t + rnd(.35, t > 24 ? 1.4 : .8);
+                }
+                
+                f.globalCompositeOperation = 'destination-out';
+                f.fillStyle = `rgba(0,0,0,${1 - Math.pow(.82, dt * 60)})`;
+                f.fillRect(0, 0, W, H);
+                f.globalCompositeOperation = 'lighter';
+                const drag = Math.pow(.12, dt);
+                for (let k = sparks.length - 1; k >= 0; k--) {
+                    const s = sparks[k];
+                    s.vx *= drag; s.vy = s.vy * drag + H * s.fall * dt;
+                    s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt * .55;
+                    if (s.life <= 0) { sparks.splice(k, 1); continue; }
+                    f.globalAlpha = clamp(s.life); f.fillStyle = s.c;
+                    f.fillRect(s.x, s.y, 3, 3);
+                }
+                f.globalAlpha = 1;
+                g.drawImage(fx, 0, 0);
+
+                // Scène 5 : le 2027 géant, puis pluie d'étoiles
+                if (t > 23) {
+                    const gather = ease((t - 23) / 3), fall = Math.max(0, t - 32.5);
+                    const solid = clamp((t - 25.5) / 1.5) * clamp((32.8 - t) * 2);
+                    g.globalAlpha = solid;
+                    g.shadowColor = P[1]; g.shadowBlur = 18;
+                    g.drawImage(year, 0, 0);
+                    g.shadowBlur = 0;
+                    g.globalAlpha = clamp((t - 23) * 2) * (1 - solid * .8) * clamp((LOOP - t) / 1.5);
+                    for (const d of dots) {
+                        g.fillStyle = d.c;
+                        g.fillRect(d.sx + (d.x - d.sx) * gather + d.vx * fall * .3,
+                                   d.sy + (d.y - d.sy) * gather + d.v * fall * fall * H * .09, 3, 3);
+                    }
+                    g.globalAlpha = 1;
+                    text('Bonne Année', W / 2, H * .17, Math.min(H * .12, W * .08),
+                         clamp((t - 26) / 1.5) * clamp(34 - t), '#fff', true);
+                }
+                raf = requestAnimationFrame(frame);
+            }
+
+            window.addEventListener('resize', () => { if (raf) build(); });
+
+            return {
+                start() {
+                    if (raf) return;
+                    build();
+                    cv.classList.remove('hidden');
+                    last = performance.now();
+                    restart(last);
+                    raf = requestAnimationFrame(frame);
+                },
+                stop() {
+                    cancelAnimationFrame(raf); raf = null;
+                    cv.classList.add('hidden');
+                }
+            };
+        })();
 
         // Vérification haute fréquence (100ms) pour une précision parfaite à la seconde pile
         setInterval(updateClockAndCountdown, 100);
