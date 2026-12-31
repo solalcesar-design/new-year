@@ -196,6 +196,10 @@
             transition: background 1.2s ease;
         }
     </style>
+    <style>
+        * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+        .ambient-halo { display: none !important; }
+    </style>
 </head>
 <body class="relative flex flex-col items-center justify-center">
 
@@ -364,6 +368,15 @@
                     this.ctx.resume();
                 }
                 this.isUnlocked = true;
+                if (this.ctx && !this.booms) {
+                    const rate = this.ctx.sampleRate;
+                    this.booms = [1.4, 1.7, 2].map(sec => {
+                        const b = this.ctx.createBuffer(1, Math.floor(rate * sec), rate);
+                        const d = b.getChannelData(0);
+                        for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (rate * 0.35));
+                        return b;
+                    });
+                }
             }
 
             toggle() {
@@ -405,16 +418,8 @@
                 const now = this.ctx.currentTime;
                 const duration = 1.4 + Math.random() * 0.6;
 
-                // Création d'un buffer de bruit blanc
-                const bufferSize = this.ctx.sampleRate * duration;
-                const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-                const data = buffer.getChannelData(0);
-                for (let i = 0; i < bufferSize; i++) {
-                    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.35));
-                }
-
                 const noise = this.ctx.createBufferSource();
-                noise.buffer = buffer;
+                noise.buffer = this.booms[Math.floor(Math.random() * this.booms.length)];
 
                 // Filtre passe-bas pour le grondement sourd
                 const filter = this.ctx.createBiquadFilter();
@@ -619,7 +624,15 @@
         }
 
         // Boucle principale d'animation 60 FPS
-        function animateScene() {
+        let lastScene = 0;
+        function animateScene(now = 0) {
+            if (now - lastScene < 32) { requestAnimationFrame(animateScene); return; }
+            lastScene = now;
+            if (!document.getElementById('show-canvas').classList.contains('hidden')) {
+                ctx.clearRect(0, 0, width, height);
+                requestAnimationFrame(animateScene);
+                return;
+            }
             ctx.clearRect(0, 0, width, height);
             const palette = themePalettes[currentTheme];
 
@@ -848,8 +861,7 @@
         // ==========================================
         const show = (() => {
             const cv = document.getElementById('show-canvas'), g = cv.getContext('2d');
-            const fx = document.createElement('canvas'), f = fx.getContext('2d');
-            const WISHES = ['Bonne année', 'Meilleurs vœux', 'Bonne année 2027', 'Bonne santé', 'Plein de bonheur',
+                        const WISHES = ['Bonne année', 'Meilleurs vœux', 'Bonne année 2027', 'Bonne santé', 'Plein de bonheur',
                 'Happy New Year', 'Que du bonheur', 'Feliz Año Nuevo', 'Belle année à tous', 'Frohes neues Jahr',
                 'Joie et réussite', 'Buon anno', 'Bon an' ];
             const END_WISHES = WISHES.filter(w => !/santé|bonheur/i.test(w));
@@ -857,20 +869,38 @@
             const rnd = (a, b) => a + Math.random() * (b - a);
             const clamp = v => Math.max(0, Math.min(1, v));
             const ease = v => 1 - Math.pow(1 - clamp(v), 3);
-            let W, H, raf = null, t0, last, cycle, wall, city, year, dots, sparks, nextBoom, exploded;
+            let soundDelay = 200;
+            try { soundDelay = Number(localStorage.getItem('soundDelay') ?? 200); } catch (e) {}
+            let built = '', W, H, raf = null, t0, last, cycle, wall, city, year, dots, sparks, nextBoom, exploded, pending = [];
 
             const layer = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
             const pal = () => themePalettes[currentTheme];
             const pick = a => a[Math.floor(Math.random() * a.length)];
 
             function build() {
-                W = cv.width = fx.width = window.innerWidth;
-                H = cv.height = fx.height = window.innerHeight;
-                const n = Math.min(150, Math.floor(W * H / 9000));
+                const key = window.innerWidth + 'x' + window.innerHeight + currentTheme;
+                if (key === built) return;
+                built = key;
+                const scale = Math.min(1, 960 / window.innerWidth);
+                W = cv.width = Math.round(window.innerWidth * scale);
+                H = cv.height = Math.round(window.innerHeight * scale);
+                const n = Math.min(60, Math.floor(W * H / 8000));
                 wall = Array.from({ length: n }, (_, i) => ({
                     text: WISHES[i % WISHES.length], x: rnd(0, W), y: rnd(0, H),
                     s: rnd(.018, .04) * H, a: rnd(0, TAU), r: Math.sqrt(Math.random())
                 }));
+
+                // Vœux dessinés à l'avance
+                wall.forEach((w, i) => {
+                    const c = document.createElement('canvas'), x = c.getContext('2d');
+                    const font = `600 ${w.s}px Outfit, sans-serif`;
+                    x.font = font;
+                    c.width = Math.ceil(x.measureText(w.text).width) + 4;
+                    c.height = Math.ceil(w.s * 1.5);
+                    x.font = font; x.textBaseline = 'middle'; x.fillStyle = pal()[i % 3];
+                    x.fillText(w.text, 2, c.height / 2);
+                    w.img = c;
+                });
 
                 // Ville scintillante
                 city = layer();
@@ -915,7 +945,7 @@
                 y.drawImage(mask, 0, 0);
 
                 const data = m.getImageData(0, 0, W, H).data;
-                const step = Math.max(6, Math.round(size / 45));
+                const step = Math.max(7, Math.round(size / 32));
                 dots = [];
                 for (let py = 0; py < H; py += step)
                     for (let px = 0; px < W; px += step)
@@ -926,16 +956,21 @@
 
             function restart(now) {
                 t0 = now; sparks = []; nextBoom = 0; exploded = false;
-                f.clearRect(0, 0, W, H);
+                pending = [];
             }
 
+            // Le son part d'abord, l'image suit après le retard de la TV
             function burst(x, y) {
+                soundEngine.playFireworkExplosion(.8);
+                pending.push({ x, y, at: performance.now() + soundDelay });
+            }
+
+            function spawn(x, y) {
                 const color = pick(pal()), power = H * rnd(.28, .42);
-                for (let i = 0; i < 110; i++) {
-                    const a = TAU * i / 110, r = power * rnd(.35, 1);
+                for (let i = 0; i < 56; i++) {
+                    const a = TAU * i / 56, r = power * rnd(.35, 1);
                     sparks.push({ x, y, vx: Math.cos(a) * r, vy: Math.sin(a) * r, life: 1, c: color, fall: .09 });
                 }
-                soundEngine.playFireworkExplosion(.8);
             }
 
             function text(str, x, y, size, alpha, color, serif) {
@@ -948,6 +983,8 @@
             }
 
             function frame(now) {
+                raf = requestAnimationFrame(frame);
+                if (now - last < 32) return;
                 const dt = Math.min(.05, (now - last) / 1000); last = now;
                 let t = (now - t0) / 1000;
                 if (t > LOOP) { restart(now); t = 0; }
@@ -976,10 +1013,10 @@
                     const m = ease((t - 10.5) / 2.5), R = Math.min(W, H) * .2;
                     const shown = Math.floor(wall.length * clamp((t - 6.5) / 2.5));
                     for (let k = 0; k < shown; k++) {
-                        const w = wall[k], a = w.a + t * .25 * m;
-                        text(w.text, w.x + (W / 2 + Math.cos(a) * w.r * R - w.x) * m,
-                             w.y + (H * .36 + Math.sin(a) * w.r * R - w.y) * m,
-                             w.s * (1 - .6 * m), .9, P[k % 3]);
+                        const w = wall[k], a = w.a + t * .25 * m, z = 1 - .6 * m;
+                        const x = w.x + (W / 2 + Math.cos(a) * w.r * R - w.x) * m;
+                        const y = w.y + (H * .36 + Math.sin(a) * w.r * R - w.y) * m;
+                        g.drawImage(w.img, x - w.img.width * z / 2, y - w.img.height * z / 2, w.img.width * z, w.img.height * z);
                     }
                 }
 
@@ -993,30 +1030,26 @@
                     nextBoom = t + rnd(.35, t > 24 ? 1.4 : .8);
                 }
                 
-                f.globalCompositeOperation = 'destination-out';
-                f.fillStyle = `rgba(0,0,0,${1 - Math.pow(.82, dt * 60)})`;
-                f.fillRect(0, 0, W, H);
-                f.globalCompositeOperation = 'lighter';
+                for (let k = pending.length - 1; k >= 0; k--)
+                    if (now >= pending[k].at) { spawn(pending[k].x, pending[k].y); pending.splice(k, 1); }
                 const drag = Math.pow(.12, dt);
+                g.lineWidth = 2.5;
                 for (let k = sparks.length - 1; k >= 0; k--) {
                     const s = sparks[k];
                     s.vx *= drag; s.vy = s.vy * drag + H * s.fall * dt;
                     s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt * .55;
                     if (s.life <= 0) { sparks.splice(k, 1); continue; }
-                    f.globalAlpha = clamp(s.life); f.fillStyle = s.c;
-                    f.fillRect(s.x, s.y, 3, 3);
+                    g.globalAlpha = clamp(s.life); g.strokeStyle = s.c;
+                    g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x - s.vx * .09, s.y - s.vy * .09); g.stroke();
                 }
-                f.globalAlpha = 1;
-                g.drawImage(fx, 0, 0);
+                g.globalAlpha = 1;
 
                 // Scène 5 : le 2027 géant, puis pluie d'étoiles
                 if (t > 23) {
                     const gather = ease((t - 23) / 3), fall = Math.max(0, t - 32.5);
                     const solid = clamp((t - 25.5) / 1.5) * clamp((32.8 - t) * 2);
                     g.globalAlpha = solid;
-                    g.shadowColor = P[1]; g.shadowBlur = 18;
                     g.drawImage(year, 0, 0);
-                    g.shadowBlur = 0;
                     g.globalAlpha = clamp((t - 23) * 2) * (1 - solid * .8) * clamp((LOOP - t) / 1.5);
                     for (const d of dots) {
                         g.fillStyle = d.c;
@@ -1027,10 +1060,19 @@
                     text('Bonne Année', W / 2, H * .17, Math.min(H * .12, W * .08),
                          clamp((t - 26) / 1.5) * clamp(34 - t), '#fff', true);
                 }
-                raf = requestAnimationFrame(frame);
             }
 
             window.addEventListener('resize', () => { if (raf) build(); });
+
+            // Réglage du son avec les flèches gauche / droite pendant le show
+            window.addEventListener('keydown', e => {
+                if (!raf || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+                e.preventDefault();
+                soundDelay = Math.max(0, Math.min(800, soundDelay + (e.key === 'ArrowRight' ? 50 : -50)));
+                try { localStorage.setItem('soundDelay', soundDelay); } catch (err) {}
+                showToast('Retard image : ' + soundDelay + ' ms');
+            });
+            document.fonts.ready.then(build);
 
             return {
                 start() {
